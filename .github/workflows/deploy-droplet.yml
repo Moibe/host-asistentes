@@ -1,0 +1,51 @@
+name: deploy al droplet (asistentes.moibe.me)
+
+# Copia propia de los widgets en el droplet gradioFish, independiente de la de
+# CSI (CSI se sigue desplegando desde webhook-central; esto no lo toca).
+#
+# Se compila aquí, en el runner de GitHub, y al droplet sólo viaja el dist/:
+# nginx lo sirve directo desde /var/www/asistentes.moibe.me, hace el fallback
+# de /embed/* que aquí hace embedSpaFallback() y reenvía /api/* al API en
+# 127.0.0.1:8077 (ver nx-routes/asistentes.moibe.me).
+
+on:
+    push:
+        branches:
+            - main
+    workflow_dispatch:
+
+concurrency:
+    group: deploy-droplet
+    cancel-in-progress: false
+
+jobs:
+    deploy:
+        name: build · rsync
+        runs-on: ubuntu-latest
+
+        steps:
+            - uses: actions/checkout@v4
+
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: '22'
+                  cache: npm
+
+            - run: npm ci
+
+            - run: npm run build
+
+            - name: install ssh key
+              run: |
+                  install -m 600 -D /dev/null ~/.ssh/id_rsa
+                  echo "${{ secrets.SSH_PRIVATE_KEY }}" > ~/.ssh/id_rsa
+                  ssh-keyscan -H ${{ secrets.SSH_HOST }} > ~/.ssh/known_hosts
+
+            - name: rsync al droplet
+              run: |
+                  ssh ${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }} 'mkdir -p /var/www/asistentes.moibe.me'
+                  rsync -az --delete dist/ ${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}:/var/www/asistentes.moibe.me/
+
+            - name: cleanup
+              if: always()
+              run: rm -rf ~/.ssh
